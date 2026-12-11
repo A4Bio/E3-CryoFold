@@ -6,7 +6,10 @@ timestamp: Tue Jan 02 2024 02:00 PM
 import warnings
 warnings.filterwarnings('ignore')
 import pytorch_lightning as pl
+from functools import partial
+
 from cryo_module.AutoEM import run_pulchra
+from cryo_module.pre_align_export import write_pre_align_pdb
 
 def count_parameters(model):
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -40,10 +43,16 @@ def main():
     model = E3CryoFold2(args=args, model_weights=args.pretrained, struc_model_weight=args.stru_pretrained).to(args.device)
 
     protein = model.infer(t=args.t, spatial_conditioner=args.spatial_condition, sequence_conditioner=args.sequence_condition)
-    protein.to_PDB(args.save_dir + args.save_name + '.pdb')
-    
-    if args.pulchra:
-        run_pulchra(args.save_dir, args.pulchra_path, args.save_dir+ args.save_name + '.pdb', args.save_name)
+    pdb_path = args.save_dir + args.save_name + '.pdb'
+    if args.protocol == 'pre_align':
+        # Bind the executable path and let the exporter manage reconstruction scratch.
+        rebuild = partial(run_pulchra, pulchar_path=args.pulchra_path) if args.pulchra else None
+        write_pre_align_pdb(protein, pdb_path, model.cryo_processer.pre_align_export, rebuild)
+    else:
+        protein.to_PDB(pdb_path)
+        if args.pulchra:
+            run_pulchra(args.save_dir, args.pulchra_path, pdb_path, args.save_name)
+
 
 
 if __name__ == "__main__":

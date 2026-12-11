@@ -12,6 +12,7 @@ from multiprocessing import Pool
 import time
 import copy
 import superpose3d
+from cryo_module.rmsd_compat import rmsd_scalar
 import subprocess
 import shlex
 import shutil
@@ -118,7 +119,7 @@ def calc_score(traces,chain_ix,this_seq):
             this_coords=[]
             for p in mc[0]:
                 this_coords.append(globalParam.CA_cands[trace[p]])
-            rmsd_scores.append(superpose3d.Superpose3D(this_coords,mc[1])[0][0]*len(mc[0])/len(trace))
+            rmsd_scores.append(rmsd_scalar(superpose3d.Superpose3D(this_coords,mc[1])[0])*len(mc[0])/len(trace))
         if rmsd_scores:
             rmsd_score = min(max(np.mean(rmsd_scores)-1,0)/2,3)
         else:
@@ -138,7 +139,7 @@ def localSeqStructAlign(fasta_ix,fasta_name,sub_seq):
         AA_score =globalParam.seq_cand_AA_mat[fasta_ix,sub_seq,trace].mean()
         nei_score =globalParam.neigh_mat[trace[:-1],trace[1:]].mean()
         this_coords = globalParam.CA_cands[trace]
-        af2_rmsd = superpose3d.Superpose3D(this_coords,AF2_split)[0][0]
+        af2_rmsd = rmsd_scalar(superpose3d.Superpose3D(this_coords,AF2_split)[0])
         score_list.append([AA_score,nei_score,af2_rmsd])
     return score_list
 
@@ -704,7 +705,7 @@ class CryoProcesser:
                                             if occ_chain_lists[i][s]!=-1 and val_chain_lists[j][s]!=-1:
                                                 occ_coords.append(self.CA_cands[occ_chain_lists[i][s]])
                                                 val_coords.append(self.CA_cands[val_chain_lists[j][s]])
-                                        rmsd_mat[i,j] = superpose3d.Superpose3D(val_coords,occ_coords)[0][0]
+                                        rmsd_mat[i,j] = rmsd_scalar(superpose3d.Superpose3D(val_coords,occ_coords)[0])
                                     if self.dynamic_config.protocol == 'temp_flex':
                                         occ_coords=[]
                                         val_coords=[]
@@ -712,7 +713,7 @@ class CryoProcesser:
                                             if val_chain_lists[j][s]!=-1:
                                                 occ_coords.append(this_fasta.AF2_struct[s])
                                                 val_coords.append(self.CA_cands[val_chain_lists[j][s]])
-                                        rmsd_mat[-1,j] = superpose3d.Superpose3D(val_coords,occ_coords)[0][0]
+                                        rmsd_mat[-1,j] = rmsd_scalar(superpose3d.Superpose3D(val_coords,occ_coords)[0])
 
                                 min_i,min_j = np.unravel_index(np.argmin(rmsd_mat),rmsd_mat.shape)
                                 if rmsd_mat[min_i,min_j] < unmatched_rmsd_thrh:#new condition
@@ -778,7 +779,7 @@ class CryoProcesser:
                                             if occ_chain_lists[i][s]!=-1 and val_chain_lists[j][s]!=-1:
                                                 occ_coords.append(self.CA_cands[occ_chain_lists[i][s]])
                                                 val_coords.append(self.CA_cands[val_chain_lists[j][s]])
-                                        rmsd_mat[i,j] = superpose3d.Superpose3D(val_coords,occ_coords)[0][0]
+                                        rmsd_mat[i,j] = rmsd_scalar(superpose3d.Superpose3D(val_coords,occ_coords)[0])
                                     if self.dynamic_config.protocol == 'temp_flex':
                                         occ_coords=[]
                                         val_coords=[]
@@ -786,7 +787,7 @@ class CryoProcesser:
                                             if val_chain_lists[j][s]!=-1:
                                                 occ_coords.append(this_fasta.AF2_struct[s])
                                                 val_coords.append(self.CA_cands[val_chain_lists[j][s]])
-                                        rmsd_mat[-1,j] = superpose3d.Superpose3D(val_coords,occ_coords)[0][0]
+                                        rmsd_mat[-1,j] = rmsd_scalar(superpose3d.Superpose3D(val_coords,occ_coords)[0])
 
                                 min_i,min_j = np.unravel_index(np.argmin(rmsd_mat),rmsd_mat.shape)
                                 if rmsd_mat[min_i,min_j] < unmatched_rmsd_thrh:#new condition
@@ -964,6 +965,7 @@ class CryoProcesser:
 
         X, C, S = [], [], []
         chain_counts=1
+        self.pre_align_export = []
         for fasta_ix, fasta_name in enumerate(self.fastas):
             this_fasta= self.fastas[fasta_name]
             for chain_id in this_fasta.chain_dict:
@@ -973,6 +975,12 @@ class CryoProcesser:
                 length = len(res)
                 C += [chain_counts]*length
                 S += [this_fasta.sequence[i] for i in range(len(mask)) if mask[i]]
+                if length and self.dynamic_config.protocol == 'pre_align':
+                    positions = tuple(
+                        (i + 1, this_fasta.sequence[i]) for i, present in enumerate(mask)
+                        if present
+                    )
+                    self.pre_align_export.append((chain_id, positions))
                 atoms = self.CA_cands[res]
                 atoms[res==-1] = 0
                 X.append(atoms)
@@ -1546,7 +1554,7 @@ class CryoProcesser:
                     this_coords=self.CA_cands[this_trace[:check_len]]
                     this_AF2_coords=this_fasta.AF2_struct[left_seq:left_seq+check_len]
                     rmsd,R,T,_ = superpose3d.Superpose3D(this_coords,this_AF2_coords)
-                    old_rmsd=rmsd[0]
+                    old_rmsd = rmsd_scalar(rmsd)
                     trans_AF2 = np.dot(this_fasta.AF2_struct, R.T)+T
                     dis_AF2_trace = np.sqrt(np.sum((self.CA_cands-trans_AF2[left_seq-1])**2, axis=1))
                     if old_rmsd < 5 and dis_AF2_trace.min()<3:
@@ -1561,7 +1569,7 @@ class CryoProcesser:
                     this_coords=self.CA_cands[this_trace[-check_len:]]
                     this_AF2_coords=this_fasta.AF2_struct[right_seq-check_len+1:right_seq+1]
                     rmsd,R,T,_ = superpose3d.Superpose3D(this_coords,this_AF2_coords)
-                    old_rmsd=rmsd[0]
+                    old_rmsd = rmsd_scalar(rmsd)
                     trans_AF2 = np.dot(this_fasta.AF2_struct, R.T)+T
                     dis_AF2_trace = np.sqrt(np.sum((self.CA_cands-trans_AF2[right_seq+1])**2, axis=1))
                     if old_rmsd < 5 and dis_AF2_trace.min()<3:
@@ -1673,7 +1681,7 @@ class CryoProcesser:
                         this_coords=[]
                         for p in matched_chain[0]:
                             this_coords.append(self.CA_cands[new_trace[p]])
-                        sym_score = max(0,superpose3d.Superpose3D(this_coords,matched_chain[1])[0][0]-1)/2
+                        sym_score = max(0,rmsd_scalar(superpose3d.Superpose3D(this_coords,matched_chain[1])[0])-1)/2
                     
                     score = np.mean(np.array(cand_score)+np.array(neigh_score))- sym_score
                     tmp_traces.append(new_trace)

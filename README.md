@@ -126,6 +126,8 @@ To improve the constrain of the spatial feature for the generated structure, you
 	$ python inference.py --map_path data/inputs/maps/emd_32336.map.gz --fasta_path data/inputs/fastas/7w72 --save_dir ./data/outputs/ --save_name 32336-7w72 --protocol pre_align --t 0.1
 
 
+For `pre_align`, exported residue numbers are 1-based positions in the input FASTA, not consecutive indices of the modeled subset. A numbering gap and a `TER` record mark an unmodeled interval. The backbone export does not add or move atoms to close gaps. When PULCHRA is enabled, it rebuilds each continuous fragment separately.
+
 ### 2. Using denovo setting:
 
 To improve the constrain of the spatial feature for the generated structure, you can use the pre-align setting:
